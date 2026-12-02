@@ -25,3 +25,5 @@ Keep the header short. Show the page date once and link to the sources. Check th
 
 Compare news only when all four companies have data for the same seven days. Show dated readings when the periods differ.
 Link the app and YouTube cards to their tables. Check that the main app stats fit at phone width and that country ranks open from the same section.
+
+Show the date and reason for missing developer data. Use the SpaceXSI filter for xAI job postings. Compare only readings from the same source.

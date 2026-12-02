@@ -69,8 +69,11 @@ STAR_REPOS_AGENT = {"ag_claude_code": "anthropics/claude-code", "ag_codex": "ope
 # Use first-party extensions. Homebrew casks must install the vendor's release.
 CHANNEL_VSCODE = {"ag_claude_code": "anthropic.claude-code", "ag_codex": "openai.chatgpt"}
 CHANNEL_BREW = {"ag_claude_code": "claude-code", "ag_codex": "codex", "ag_grok_build": "grok-build", "ag_muse_code": "muse-code"}
-# Open job postings from the public job-board APIs of each lab's own hiring system. Meta has no public API of this kind.
-JOBS = {"anthropic": ("greenhouse", "anthropic"), "xai": ("greenhouse", "xai"), "openai": ("ashby", "openai")}
+JOBS = {
+    "anthropic": "https://boards-api.greenhouse.io/v1/boards/anthropic/jobs",
+    "openai": "https://api.ashbyhq.com/posting-api/job-board/openai",
+}
+SPACEX_JOBS = "https://content.spacex.com/cms-assets/job_posts_new.json"
 
 # Arena (formerly LMArena) human-preference leaderboards. Official dataset, CC BY 4.0.
 ARENA_URL = "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset/resolve/main/{cfg}/latest-00000-of-00001.parquet"
@@ -378,15 +381,19 @@ def collect_channels(con, today):
 
 
 def collect_jobs(con, today):
-    for lab, (kind, slug) in JOBS.items():
+    for lab, url in JOBS.items():
         try:
-            if kind == "greenhouse":
-                n = len(http_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs")["jobs"])
-            else:
-                n = len(http_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")["jobs"])
-            put(con, today, lab, "jobs_open", n)
+            put(con, today, lab, "jobs_open", len(http_json(url)["jobs"]))
         except Exception as ex:
             log(f"jobs {lab} FAILED: {ex}")
+    try:
+        jobs = http_json(SPACEX_JOBS, retries=2)
+        if not jobs:
+            raise ValueError("Empty SpaceX jobs feed")
+        ids = {job["greenhouseId"] for job in jobs if "SpaceXSI" in job["programs"]}
+        put(con, today, "xai", "jobs_open_spacexsi", len(ids))
+    except Exception as ex:
+        log(f"jobs xai FAILED: {ex}")
     log("jobs done")
 
 
@@ -989,6 +996,16 @@ def name_lists(attention):
 def build(con):
     data = load(con)
     labs = list(COMPANIES)
+
+    # Keep the new program counts separate from the old xAI board counts.
+    jobs = data.get("jobs_open", {})
+    spacex_jobs = data.get("jobs_open_spacexsi", {})
+    if jobs or spacex_jobs:
+        data["jobs_open"] = {
+            day: {**{lab: n for lab, n in jobs.get(day, {}).items() if lab != "xai"},
+                  **spacex_jobs.get(day, {})}
+            for day in jobs.keys() | spacex_jobs.keys()
+        }
 
     dev = {}
     for m in ("pypi", "npm", "hf_downloads", "hf_likes", "gh_stars_open", "jobs_open", "agent_prs", "agent_prs_cursor"):
