@@ -10,6 +10,7 @@ Optional: env YOUTUBE_API_KEY (free YouTube Data API v3 key) for the YouTube att
 Money data (Ramp AI Index) is hand-entered in manual.json with its source and date.
 """
 import argparse
+import html
 import json
 import os
 import re
@@ -809,6 +810,37 @@ def yt_row(st, hist, rowkey, names, today):
             "top": top, "asof": end.isoformat()}
 
 
+# Hacker News search also returns "fruit of ChatGPT's work", "I had ChatGPT work on it" and "How Does ChatGPT Work?" for the
+# phrase "ChatGPT Work". Lower-case (?-i:work) marks the verb where the capitalised product name is also possible.
+HN_CGW_NOT_PRODUCT = re.compile(
+    r"chatgpt['’]s\s+work\b"
+    # "Does / can / make ChatGPT work with ...?": the verb, judged by what follows ("Can ChatGPT work edit Excel?" is the product)
+    r"|\b(?:does|doesn['’]t|did|didn['’]t|can|can['’]t|could|will|won['’]t|would|should|might|may|make|makes|made|making)"
+    r"\s+chatgpt\s+(?-i:work)(?=\s*(?:[?.,;:!)]|$)|\s+(?:on|with|for|as|in|well|better|fine|offline)\b)"
+    # "have / let ChatGPT work on it" ("get ChatGPT work for $20" means the product)
+    r"|\b(?:have|has|had|having|let|lets|letting)\s+chatgpt\s+(?-i:work)\s+(?:on|with|through|for)\b"
+    r"|chatgpt\s+(?-i:work)(?=\s+(?:just\s+fine|so\s+well)\b)"
+    r"|\bhow\s+(?:do|does|did)\s+chatgpt\s+work(?=\s*(?:[?.,:;!()\[]|$))"
+    r"|\bhow-(?:do|does|did)-chatgpt-works?(?![a-z0-9])"
+    r"|\bhow\b[^.?!\n]{0,40}?\b(?:and|or|like)\s+chatgpt\s+(?-i:work)(?=\s*(?:[?.,:;!)]|$))", re.I)
+HN_CGW_NAME = re.compile(r"chatgpt[\s\-_/*\[\]()\"“”]*work(?![a-z0-9])", re.I)
+
+
+def hn_chatgpt_work_about_agent(text):
+    """False only when every "ChatGPT work" in the post is a possessive or a verb use."""
+    rest, removed = HN_CGW_NOT_PRODUCT.subn(" ", text)
+    return removed == 0 or HN_CGW_NAME.search(rest) is not None
+
+
+HN_CHECKS = {"ChatGPT Work": hn_chatgpt_work_about_agent}  # phrases whose hits are read before they count
+
+
+def hn_text(hit):
+    """Title, link and body of one Algolia hit. Link addresses stay, because Hacker News shortens the visible link text."""
+    raw = " ".join(hit.get(k) or "" for k in ("title", "url", "story_text", "comment_text"))
+    return html.unescape(re.sub(r"<(?!a\s)[^>]*>", " ", raw))
+
+
 def hn_union(phrases, a, b):
     """Unique Hacker News stories and comments that contain any phrase, counted day by day."""
     total, day = 0, a
@@ -816,10 +848,12 @@ def hn_union(phrases, a, b):
         nxt = min(day + timedelta(days=1), b)
         ids = set()
         for p in phrases:
-            u = (f"https://hn.algolia.com/api/v1/search?tags=(story,comment)&hitsPerPage=1000&advancedSyntax=true&attributesToRetrieve=objectID"
+            check = HN_CHECKS.get(p)
+            fields = "objectID,title,url,story_text,comment_text" if check else "objectID"
+            u = (f"https://hn.algolia.com/api/v1/search?tags=(story,comment)&hitsPerPage=1000&advancedSyntax=true&attributesToRetrieve={fields}"
                  f"&query={urllib.parse.quote(chr(34) + p + chr(34))}"
                  f"&numericFilters=created_at_i>={int(day.timestamp())},created_at_i<{int(nxt.timestamp())}")
-            ids.update(h["objectID"] for h in http_json(u)["hits"])
+            ids.update(h["objectID"] for h in http_json(u)["hits"] if not check or check(hn_text(h)))
         total += len(ids)
         day = nxt
     return total

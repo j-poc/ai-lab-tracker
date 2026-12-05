@@ -1,9 +1,11 @@
 """Matching rules for YouTube agent names. No network, no invented view counts."""
 import unittest
 
-from datetime import date
+from datetime import date, datetime, timezone
+from unittest import mock
 
-from tracker import AGENTS, ALIASES, YT_MAX_SEARCHES, agent_names, yt_names, yt_row, yt_video_matches
+import tracker
+from tracker import AGENTS, ALIASES, YT_MAX_SEARCHES, agent_names, hn_chatgpt_work_about_agent, hn_text, yt_names, yt_row, yt_video_matches
 
 # The week of 15–21 Nov 2026 counted this film because the channel name is in the title.
 # The description is the real one, shortened: a promo code and a URL, not the coding agent.
@@ -120,6 +122,76 @@ class YoutubeDotsAndDuet(unittest.TestCase):
         self.assertTrue(yt_video_matches("Claude Duet", "Claude Duet Explained in 5 Minutes", "", ""))
         self.assertFalse(yt_video_matches("Claude Duet", "Flower Duet from Lakm\u00e9 | Claude Debussy", "", ""))
         self.assertFalse(yt_video_matches("Claude Duet", "A duet with my AI assistant", "", ""))
+
+
+class HackerNewsChatgptWork(unittest.TestCase):
+    """Shortened texts from real Hacker News posts (2023 to 2026), plus made-up sentences for edge cases."""
+
+    def counts(self, comment="", title="", url=""):
+        return hn_chatgpt_work_about_agent(hn_text({"comment_text": comment, "title": title, "url": url}))
+
+    def test_possessive_and_verb_uses_do_not_count(self):
+        for text in (
+            "the formalization steps are the fruit of ChatGPT&#x27;s work and not only would I",
+            "your use of may be is more of lack of knowledge on how OpenAI and ChatGPT work. Read the Terms of Service",
+            "Wasn&#x27;t until I had ChatGPT work on something later and noticed",
+            "the only time I had ChatGPT work on something for over 30 min without giving up.",
+            "his ChatGPT logs having ChatGPT work with him through understanding",
+            "To make ChatGPT work as a search engine requires",
+            "How well does chatgpt work in norwegian?",
+            "Apps like ChatGPT work just fine, and I have",
+            "https:&#x2F;&#x2F;netfutur.re&#x2F;how-does-chatgpt-work-actually",
+        ):
+            self.assertFalse(self.counts(text), text)
+        self.assertFalse(self.counts(title="How Does ChatGPT Work? (Aquinas 101) [video]", url="https://www.youtube.com/watch?v=42I2j7zFHLo"))
+        self.assertFalse(self.counts("see <a href=\"https:&#x2F;&#x2F;example.com&#x2F;how-does-chatgpt-work\">this</a>"))
+
+    def test_product_mentions_count(self):
+        for text in (
+            "I used ChatGPT work to find availabilities",
+            "ChatGPT work is basically a personal assistant",
+            "I often have ChatGPT Work to arbitrary computation",
+            "OpenClaw, Anthropic Copilot, ChatGPT &quot;Work&quot; started working",
+            "something like ChatGPT Work with markdown",
+            "I use chatgpt work&#x27;s VM as a CI&#x2F;CD runner",
+            "Codex&#x2F;ChatGPT Work",
+            "How do you use ChatGPT Work?",
+            "How do I switch between Codex and ChatGPT Work?",
+            "I think ChatGPT work (web) uses the client browser",
+            "Astra is available in ChatGPT work, too",
+            "you get ChatGPT work and Codex on Plus",
+            "you get ChatGPT work on the Plus plan",
+            "you get ChatGPT work for $20",
+            "That&#x27;s why ChatGPT work is so popular",
+            "I like how ChatGPT work handles files",
+            "I&#x27;d love to see ChatGPT work add that",
+            "Will ChatGPT work support MCP?",
+            "Can ChatGPT work edit Excel?",
+            "I use ChatGPT work through the browser",
+        ):
+            self.assertTrue(self.counts(text), text)
+
+    def test_one_real_mention_is_enough(self):
+        self.assertTrue(self.counts("I had ChatGPT work on it, then moved to ChatGPT Work."))
+
+    def test_a_link_address_counts_when_the_visible_link_is_cut_short(self):
+        cut = '<a href="https:&#x2F;&#x2F;help.openai.com&#x2F;articles&#x2F;20001275-chatgpt-work-and-codex">https:&#x2F;&#x2F;help.openai.com&#x2F;articles&#x2F;20001275-chatgpt...</a>'
+        self.assertTrue(self.counts("how OpenAI and ChatGPT work. " + cut))
+
+    def test_only_checked_phrases_ask_for_text_and_drop_hits(self):
+        asked = []
+
+        def fake(url, *args, **kwargs):
+            asked.append(url)
+            return {"hits": [{"objectID": "1", "comment_text": "fruit of ChatGPT&#x27;s work"},
+                             {"objectID": "2", "comment_text": "Astra is available in ChatGPT work"}]}
+
+        day = (datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 2, tzinfo=timezone.utc))
+        with mock.patch.object(tracker, "http_json", fake):
+            self.assertEqual(tracker.hn_union(["ChatGPT Work"], *day), 1)
+            self.assertIn("comment_text", asked[-1])
+            self.assertEqual(tracker.hn_union(["ChatGPT"], *day), 2)
+            self.assertNotIn("comment_text", asked[-1])
 
 
 class AgentNames(unittest.TestCase):
