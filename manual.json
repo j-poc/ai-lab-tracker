@@ -1,20 +1,20 @@
 {
   "ramp_ai_index": {
     "source": "https://ramp.com/data/ai-index",
-    "retrieved": "2026-11-19",
+    "retrieved": "2026-12-03",
     "verified_by_hand": false,
     "adoption": {
       "label": "Share of Ramp customers paying for the vendor",
       "period": "Oct 2026",
       "prior_period": "Sep 2026",
       "values": {
-        "anthropic": 44.8,
-        "openai": 40.6,
+        "anthropic": 44.7,
+        "openai": 40.5,
         "xai": 6.3,
         "meta": null
       },
       "prior": {
-        "anthropic": 43.7,
+        "anthropic": 43.6,
         "openai": 40.6,
         "xai": 4.1,
         "meta": null
@@ -23,25 +23,25 @@
     },
     "token_spend": {
       "label": "Share of token spend",
-      "period": "week ending 2026-11-15",
-      "prior_period": "week ending 2026-10-18",
+      "period": "week ending 2026-11-27",
+      "prior_period": "week ending 2026-10-30",
       "values": {
-        "anthropic": 58.7,
-        "openai": 37.2,
-        "xai": 2.4,
+        "anthropic": 60.7,
+        "openai": 35.2,
+        "xai": 2.3,
         "meta": null
       },
       "prior": {
-        "anthropic": 56.9,
-        "openai": 38.5,
+        "anthropic": 55.5,
+        "openai": 40.5,
         "xai": 2.2,
         "meta": null
       },
       "others": {
-        "Google": 1.4,
+        "Google": 1.7,
         "Cursor": 0.1
       }
     },
-    "note": "Meta is not reported by Ramp. Adoption and token spend were read on 2026-11-19 from the table in the Ramp page's own HTML and agree with the page's summary text. Ramp says historical token estimates are revised when a business connects a new provider, so older readings can differ."
+    "note": "Meta is not reported by Ramp. Read on 2026-12-03 from the Ramp page's own tables (adoption: Economic indicators; token spend: Tokenomics, latest complete week vs the same week a month earlier). Ramp revises older months and token estimates, so September and October adoption differ slightly from the 2026-11-19 reading."
   }
 }
