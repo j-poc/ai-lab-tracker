@@ -792,9 +792,9 @@ def hn_union(phrases, a, b):
 def reddit_posts(sub, first, last):
     """Posts in a subreddit from `first` to `last` (dates, both included), from the free Arctic Shift archive.
     Big subreddits time out on long windows, so ask two days at a time."""
-    total, day = 0, first
+    total, day, span = 0, first, 2
     while day <= last:
-        stop = min(day + timedelta(days=2), last + timedelta(days=1))
+        stop = min(day + timedelta(days=span), last + timedelta(days=1))
         u = ("https://arctic-shift.photon-reddit.com/api/posts/search/aggregate?aggregate=created_utc&frequency=day"
              f"&subreddit={sub}&after={day.isoformat()}&before={stop.isoformat()}")
         for attempt in range(5):
@@ -809,7 +809,10 @@ def reddit_posts(sub, first, last):
                 break
             time.sleep(8)
         else:
-            raise RuntimeError(f"reddit {sub} timed out")
+            if span == 1:
+                raise RuntimeError(f"reddit {sub} timed out")
+            span = 1  # ask for the same start again, one day only
+            continue
         day = stop
     return total
 
@@ -900,7 +903,8 @@ def collect_attention(con):
         part(row, old, "hn", "hn", lambda: [hn_union(ahn, cur_a, cur_b), hn_union(ahn, pri_a, pri_b)])
         part(row, old, "yt", "yt", lambda: yt_row(yt_state, yt_hist, f"ag:{ak}", ayt, today))
         out["agents"][ak] = row
-    for lab, al in ALIASES.items():
+    # GDELT often lets only the first requests through, so the lab with the oldest news reading goes first.
+    for lab, al in sorted(ALIASES.items(), key=lambda kv: ((prev.get("labs") or {}).get(kv[0]) or {}).get("news_asof") or ""):
         row, old = {}, (prev.get("labs") or {}).get(lab, {})
         part(row, old, "wiki", "wiki", lambda: [sum(wiki_views(t, end - timedelta(days=6), end) for t in al["wiki"]),
                                                  sum(wiki_views(t, end - timedelta(days=13), end - timedelta(days=7)) for t in al["wiki"])])
@@ -935,6 +939,7 @@ def collect_attention(con):
         if "news" in row:
             row.setdefault("news_query", old.get("news_query", al["news"]))
         out["labs"][lab] = row
+    out["labs"] = {lab: out["labs"][lab] for lab in ALIASES}  # keep the display order
     kv_put(con, "attention", out)
     kv_put(con, "yt_weekly_hist", yt_hist)
     log("attention ok")
@@ -1039,7 +1044,7 @@ def build(con):
         gained = None
         if old:
             days = max(1, (datetime.fromisoformat(now) - datetime.fromisoformat(old[-1])).days)
-            gained = (rs[now][key] - rs[old[-1]][key]) * 7 / days
+            gained = round((rs[now][key] - rs[old[-1]][key]) * 7 / days)
 
         def g(metric):
             return data.get(metric, {}).get(now, {}).get(key) or None

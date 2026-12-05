@@ -289,11 +289,11 @@ function appTable(id, columns) {
 }
 const appRank = (rank, limit) => rank ? `#${rank}` : `<span class="mute">Outside top ${limit}</span>`;
 appTable('apps', [
-  ['US rank', a => appRank(a.rank, 200)],
+  ['US rank', a => appRank(a.rank, 100)],
   ['Ratings added (7 days)', a => a.gained_7d == null ? '<span class="mute">Collecting</span>' : fmt(a.gained_7d), 'aria-sort="descending"'],
 ]);
 appTable('appReviews', [
-  ['Productivity rank', a => appRank(a.prod_rank, 200)],
+  ['Productivity rank', a => appRank(a.prod_rank, 100)],
   ['Reviews per day', a => {
     if (a.review_rate == null) return 'No reading';
     const date = a.review_asof && a.review_asof !== a.as_of ? ` <span class="mute">(${esc(a.review_asof)})</span>` : '';
