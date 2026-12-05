@@ -783,7 +783,8 @@ def yt_collect(con, key, end, names):
     return state
 
 
-YT_LISTS_CHANGED = {"lab:openai"}  # rows whose name list grew (Dots, Dec 2026) before readings recorded their list
+# Rows whose rule changed before readings recorded it: the openai name list grew (Dots) and Meta Muse became agent only (Dec 2026).
+YT_LISTS_CHANGED = {"lab:openai", "ag:ag_muse"}
 
 
 def yt_row(st, hist, rowkey, names, today):
@@ -791,13 +792,15 @@ def yt_row(st, hist, rowkey, names, today):
         return None
     end = datetime.fromisoformat(st["end"]).date()
     seen = {}
+    check = AGENT_CHECKS.get(rowkey[3:]) if rowkey.startswith("ag:") else None  # searches are shared, so filter per row
     for name in names:
         for length in ("medium", "long"):
             for video, views, title, channel in st["results"][f"{name}|{length}"]:
-                seen[video] = (views, title, channel)
+                if not check or check(title):
+                    seen[video] = (views, title, channel)
     cur = sorted(seen.values(), reverse=True)
     h = hist.setdefault(rowkey, {})
-    signature = "|".join(sorted(names))
+    signature = "|".join(sorted(names)) + ("|agent only" if check else "")
     h[today.isoformat()] = [len(cur), sum(r[0] for r in cur), signature]
     for d in [d for d in h if (today - datetime.fromisoformat(d).date()).days > 40]:
         del h[d]
@@ -835,20 +838,38 @@ def hn_chatgpt_work_about_agent(text):
 HN_CHECKS = {"ChatGPT Work": hn_chatgpt_work_about_agent}  # phrases whose hits are read before they count
 
 
+# The "Meta Muse agent" row counts the agent only (founder, 5 Dec 2026). The same words also name a device (Muse Charm),
+# the Muse models, their API and Muse Code. "Meta's Muse" and web addresses such as meta/muse-ember are the same name.
+MUSE_META = r"meta(?:['’]?s|[\-_]s)?[\s\-_/]*muse"
+MUSE_OTHER = re.compile(MUSE_META + r"(?:[\s\-_/]|:\s*\*)*(?:(?:ai[\s\-_/]*)?charm|spark|wonder|ember|glimmer|code|api|models?)(?![a-z])", re.I)
+MUSE_NAME = re.compile(MUSE_META + r"(?![a-z])", re.I)
+
+
+def meta_muse_about_agent(text):
+    """False only when every "Meta Muse" in a post or video title is another Muse product. One mention of the agent is enough."""
+    text = re.sub(r"https?://[^\s\"<>]*\.\.\.", " ", text)  # a shortened link text hides what the full address names
+    rest, removed = MUSE_OTHER.subn(" ", text)
+    return removed == 0 or MUSE_NAME.search(rest) is not None
+
+
+# Agent rows that read each post and video title. Lab rows keep every mention: Charm and the models are still Meta.
+AGENT_CHECKS = {"ag_muse": meta_muse_about_agent}
+
+
 def hn_text(hit):
     """Title, link and body of one Algolia hit. Link addresses stay, because Hacker News shortens the visible link text."""
     raw = " ".join(hit.get(k) or "" for k in ("title", "url", "story_text", "comment_text"))
     return html.unescape(re.sub(r"<(?!a\s)[^>]*>", " ", raw))
 
 
-def hn_union(phrases, a, b):
+def hn_union(phrases, a, b, checks=HN_CHECKS):
     """Unique Hacker News stories and comments that contain any phrase, counted day by day."""
     total, day = 0, a
     while day < b:
         nxt = min(day + timedelta(days=1), b)
         ids = set()
         for p in phrases:
-            check = HN_CHECKS.get(p)
+            check = checks.get(p)
             fields = "objectID,title,url,story_text,comment_text" if check else "objectID"
             u = (f"https://hn.algolia.com/api/v1/search?tags=(story,comment)&hitsPerPage=1000&advancedSyntax=true&attributesToRetrieve={fields}"
                  f"&query={urllib.parse.quote(chr(34) + p + chr(34))}"
@@ -968,7 +989,8 @@ def collect_attention(con):
     out["agents"] = {}
     for ak, (aname, alab, tier, ahn, ayt, _pk) in AGENTS.items():
         row, old = {"name": aname, "lab": alab, "tier": tier}, (prev.get("agents") or {}).get(ak, {})
-        part(row, old, "hn", "hn", lambda: [hn_union(ahn, cur_a, cur_b), hn_union(ahn, pri_a, pri_b)])
+        checks = {**HN_CHECKS, **{p: AGENT_CHECKS[ak] for p in ahn if ak in AGENT_CHECKS}}
+        part(row, old, "hn", "hn", lambda: [hn_union(ahn, cur_a, cur_b, checks), hn_union(ahn, pri_a, pri_b, checks)])
         part(row, old, "yt", "yt", lambda: yt_row(yt_state, yt_hist, f"ag:{ak}", ayt, today))
         out["agents"][ak] = row
     # GDELT often lets only the first requests through, so the lab with the oldest news reading goes first.

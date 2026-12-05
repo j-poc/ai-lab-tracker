@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from unittest import mock
 
 import tracker
-from tracker import AGENTS, ALIASES, YT_MAX_SEARCHES, agent_names, hn_chatgpt_work_about_agent, hn_text, yt_names, yt_row, yt_video_matches
+from tracker import AGENTS, ALIASES, YT_MAX_SEARCHES, agent_names, hn_chatgpt_work_about_agent, hn_text, meta_muse_about_agent, yt_names, yt_row, yt_video_matches
 
 # The week of 15–21 Nov 2026 counted this film because the channel name is in the title.
 # The description is the real one, shortened: a promo code and a URL, not the coding agent.
@@ -192,6 +192,67 @@ class HackerNewsChatgptWork(unittest.TestCase):
             self.assertIn("comment_text", asked[-1])
             self.assertEqual(tracker.hn_union(["ChatGPT"], *day), 2)
             self.assertNotIn("comment_text", asked[-1])
+
+
+class MetaMuseAgentOnly(unittest.TestCase):
+    """Shortened Hacker News posts and YouTube titles from September to December 2026, plus a few made-up or shortened sentences."""
+
+    OTHER = (
+        "Meta Muse Ember scores 36 on the Artificial Analysis",
+        'use Muse Ember at <a href="https:&#x2F;&#x2F;openrouter.ai&#x2F;meta&#x2F;muse-ember">https:&#x2F;&#x2F;openrouter.ai&#x2F;meta&#x2F;muse-ember</a>',
+        "Meta&#x27;s Muse: * Ember - (smallest) * Spark - (medium)",
+        "Various AI providers (OpenAI Codex, Facebook&#x2F;Meta Muse Code, Google Gemini)",
+        "Make your own Meta Muse &#x2F; AI charm keychain",
+        'Meta&#x27;s Muse Charm is on sale now <a href="https:&#x2F;&#x2F;www.engadget.com&#x2F;metas-muse-charm-is-o">https:&#x2F;&#x2F;www.engadget.com&#x2F;metas-muse-...</a>',
+        "Meta’s Muse Wonder LLM is very close",
+        "built on Meta&#x27;s Muse models",
+        "Meta Muse API Tutorial (Part 1)",
+        "Who Is This AI Device Even For? - Meta Muse Charm Review",
+        "Tech News 2291 | RIP Warren Buffet, Meta Muse Charm, Claude X Apple Watch",
+    )
+    AGENT = (
+        "I let Meta Muse make all major decisions on a weekend trip",
+        "Meta&#x27;s Muse is fantastic for web scraping",
+        "AI bots wreak havoc https:&#x2F;&#x2F;www.theguardian.com&#x2F;ai-bots-restaurant-bookings-meta-muse",
+        "Meta Muse sparked a debate",  # made up: "sparked" is not the Spark model
+        "As an experiment I let Meta Muse plan it, using Muse Spark 1.3",
+        "I tried the Meta Muse Charm. The Meta Muse app is better.",
+        "Meta Muse vs Claude Code",
+        "【meta muse】Meta Muse 無料AI",
+        "Meta Museの活用事例",
+    )
+
+    def test_other_muse_products_do_not_count(self):
+        for text in self.OTHER:
+            self.assertFalse(meta_muse_about_agent(hn_text({"comment_text": text})), text)
+
+    def test_the_agent_counts(self):
+        for text in self.AGENT:
+            self.assertTrue(meta_muse_about_agent(hn_text({"comment_text": text})), text)
+
+    def test_only_the_agent_row_drops_videos_that_the_lab_keeps(self):
+        videos = [["a", 100, "Meta Muse Charm Review", "x"], ["b", 7, "How to Use Meta Muse", "y"]]
+        state = {"ready": True, "end": "2026-12-03", "results": {"Meta Muse|medium": videos, "Meta Muse|long": []}}
+        agent = yt_row(state, {}, "ag:ag_muse", ["Meta Muse"], date(2026, 12, 6))
+        lab = yt_row(state, {}, "lab:meta", ["Meta Muse"], date(2026, 12, 6))
+        self.assertEqual((agent["videos"][0], agent["views"][0], agent["top"]["title"]), (1, 7, "How to Use Meta Muse"))
+        self.assertEqual((lab["videos"][0], lab["views"][0]), (2, 107))
+        self.assertTrue(yt_video_matches("Meta Muse", "Meta Muse Charm Review"))  # the shared search keeps it
+
+    def test_readings_from_the_old_rule_are_not_compared(self):
+        state = {"ready": True, "end": "2026-12-12", "results": {"Meta Muse|medium": [], "Meta Muse|long": []}}
+        for old in ([41, 557981], [41, 557981, "Meta Muse"]):
+            row = yt_row(state, {"ag:ag_muse": {"2026-12-05": old}}, "ag:ag_muse", ["Meta Muse"], date(2026, 12, 12))
+            self.assertEqual(row["views"], [0, None], old)
+
+    def test_only_the_agent_row_reads_hacker_news_posts(self):
+        def fake(url, *args, **kwargs):
+            return {"hits": [{"objectID": "1", "comment_text": "Meta Muse Charm"}, {"objectID": "2", "comment_text": "Meta Muse"}]}
+
+        day = (datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 2, tzinfo=timezone.utc))
+        with mock.patch.object(tracker, "http_json", fake):
+            self.assertEqual(tracker.hn_union(["Meta Muse"], *day), 2)  # the Meta lab total
+            self.assertEqual(tracker.hn_union(["Meta Muse"], *day, {"Meta Muse": meta_muse_about_agent}), 1)
 
 
 class AgentNames(unittest.TestCase):
