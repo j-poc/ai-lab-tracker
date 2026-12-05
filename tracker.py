@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -263,6 +263,14 @@ def week_windows(n):
 
 
 # ---------- developer usage ----------
+def end_weeks_on(windows, last_day):
+    """Move the weeks back so the newest ends no later than the last day the source has published.
+
+    A week that runs past that day is short, and shows as a drop that did not happen."""
+    lag = max(windows[0][1] - date.fromisoformat(last_day), timedelta(0))
+    return [(s - lag, e - lag) for s, e in windows]
+
+
 def pkg_migrate(con):
     """One time: the package lists grew from one package per lab to all official packages, so old sums are not comparable."""
     if kv_get(con, "pkg_family_v3"):
@@ -286,7 +294,7 @@ def collect_pypi(con, windows):
                     if r["category"] == "without_mirrors":
                         daily[r["date"]] = daily.get(r["date"], 0) + r["downloads"]
                 time.sleep(1.5)
-            for s, e in windows:
+            for s, e in end_weeks_on(windows, max(daily)):  # PyPI Stats leaves out a day it has not published
                 put(con, e.isoformat(), co, "pypi", sum(v for k, v in daily.items() if s.isoformat() <= k <= e.isoformat()))
             log(f"pypi {co} ok")
         except Exception as ex:
@@ -295,7 +303,22 @@ def collect_pypi(con, windows):
 
 
 def collect_npm(con, windows):
-    start, end = windows[-1][0], windows[0][1]
+    start, end = windows[-1][0] - timedelta(days=7), windows[0][1]  # 7 spare days, in case the weeks move back
+
+    def downloads(pkg):
+        return http_json(f"https://api.npmjs.org/downloads/range/{start}:{end}/{pkg}")["downloads"]
+
+    # npm reports 0, not a gap, for a day it has not published yet. "openai" has millions of downloads every day, so its
+    # last day above 0 is the last published day. One day for all packages: a small package can have a real day of 0.
+    try:
+        last_day = max(r["day"] for r in downloads("openai") if r["downloads"])
+        if end - date.fromisoformat(last_day) > timedelta(days=7):
+            raise ValueError(f"newest published day is {last_day}")
+        windows = end_weeks_on(windows, last_day)
+    except Exception as ex:
+        log(f"npm FAILED: {ex}")
+        return
+    time.sleep(1)
     allpk = dict(NPM)
     allpk.update({k: v[5] for k, v in AGENTS.items()})  # each coding-agent CLI on its own, so the agent table is not a lab total
     for co, pkgs in allpk.items():
@@ -304,7 +327,7 @@ def collect_npm(con, windows):
         try:
             daily = {}
             for pkg in pkgs:
-                for r in http_json(f"https://api.npmjs.org/downloads/range/{start}:{end}/{pkg}")["downloads"]:
+                for r in downloads(pkg):
                     daily[r["day"]] = daily.get(r["day"], 0) + r["downloads"]
                 time.sleep(1)
             for s, e in windows:

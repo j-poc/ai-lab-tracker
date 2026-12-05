@@ -1,7 +1,8 @@
 """Matching rules for YouTube agent names. No network, no invented view counts."""
+import sqlite3
 import unittest
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
 import tracker
@@ -253,6 +254,51 @@ class MetaMuseAgentOnly(unittest.TestCase):
         with mock.patch.object(tracker, "http_json", fake):
             self.assertEqual(tracker.hn_union(["Meta Muse"], *day), 2)  # the Meta lab total
             self.assertEqual(tracker.hn_union(["Meta Muse"], *day, {"Meta Muse": meta_muse_about_agent}), 1)
+
+
+class DownloadWeeks(unittest.TestCase):
+    """A week of downloads holds seven published days. The numbers are made up: 10 a day.
+
+    The real case: the run of 2 December 2026 read npm before 1 December was published and saved a six-day week."""
+
+    WINDOWS = [(date(2026, 11, 25), date(2026, 12, 1)), (date(2026, 11, 18), date(2026, 11, 24))]
+
+    def collect(self, collect, rows):
+        con = sqlite3.connect(":memory:")
+        con.execute("CREATE TABLE metrics (date TEXT, company TEXT, metric TEXT, value REAL, PRIMARY KEY(date, company, metric))")
+        con.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+        with mock.patch.object(tracker, "http_json", lambda url, *a, **k: rows), mock.patch.object(tracker.time, "sleep"), \
+                mock.patch.object(tracker, "log"):
+            collect(con, self.WINDOWS)
+        return con
+
+    def stored(self, con, metric, packages):
+        return {d: v / packages for d, v in con.execute(
+            "SELECT date, value FROM metrics WHERE company='openai' AND metric=?", (metric,))}
+
+    def npm(self, published_to):
+        days = [date(2026, 11, 1) + timedelta(days=i) for i in range(31)]
+        rows = {"downloads": [{"day": d.isoformat(), "downloads": 10 if d <= published_to else 0} for d in days]}
+        return self.stored(self.collect(tracker.collect_npm, rows), "npm", len(tracker.NPM["openai"]))
+
+    def pypi(self, published_to):
+        days = [date(2026, 11, 1) + timedelta(days=i) for i in range(31)]
+        rows = {"data": [{"category": "without_mirrors", "date": d.isoformat(), "downloads": 10}
+                         for d in days if d <= published_to]}
+        return self.stored(self.collect(tracker.collect_pypi, rows), "pypi", len(tracker.PYPI["openai"]))
+
+    def test_a_published_week_ends_on_the_newest_day(self):
+        for read in (self.npm, self.pypi):
+            with self.subTest(source=read.__name__):
+                self.assertEqual(read(date(2026, 12, 1)), {"2026-12-01": 70, "2026-11-24": 70})
+
+    def test_an_unpublished_day_moves_the_weeks_back_instead_of_counting_six_days(self):
+        for read in (self.npm, self.pypi):
+            with self.subTest(source=read.__name__):
+                self.assertEqual(read(date(2026, 11, 30)), {"2026-11-30": 70, "2026-11-23": 70})
+
+    def test_npm_saves_nothing_when_no_recent_day_is_published(self):
+        self.assertEqual(self.npm(date(2026, 11, 10)), {})
 
 
 class AgentNames(unittest.TestCase):
