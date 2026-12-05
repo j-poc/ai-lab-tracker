@@ -1,7 +1,9 @@
 """Matching rules for YouTube agent names. No network, no invented view counts."""
 import unittest
 
-from tracker import yt_video_matches
+from datetime import date
+
+from tracker import AGENTS, ALIASES, YT_MAX_SEARCHES, agent_names, yt_names, yt_row, yt_video_matches
 
 # The week of 15–21 Nov 2026 counted this film because the channel name is in the title.
 # The description is the real one, shortened: a promo code and a URL, not the coding agent.
@@ -82,6 +84,88 @@ class YoutubeAgentMatch(unittest.TestCase):
         self.assertTrue(yt_video_matches("Grok Bot", "The Smartest Way to Manage Your Grok Bots", "", "Van Did This!"))
         self.assertTrue(yt_video_matches("Grok Bot", "Grok Bot 101", "", "Grok"))
         self.assertTrue(yt_video_matches("Muse Code", "Building with Muse Code on Windows", "", "Microsoft Events"))
+
+
+class YoutubeDotsAndDuet(unittest.TestCase):
+    """Titles are real YouTube titles seen on 5 Dec 2026 when the two names were added."""
+    def dots(self, title, description=""):
+        return yt_video_matches("ChatGPT Dots", title, description, "")
+
+    def test_titles_that_name_openai_or_chatgpt_next_to_dot_count(self):
+        for title in [
+            "I Tested OpenAI Dots vs Meta Muse. One Is Way More Useful",
+            "I Tested OpenAI\u2019s Dots. Here\u2019s My Honest Take.",
+            "ChatGPT's NEW Dots: Everything You Need To Know",
+            "Meet your dot in ChatGPT | Sarah",
+            "ChatGPT Work vs Dots: Are You Using the Right AI for the Job?",
+            "Dots Comes To ChatGPT Plus",
+            "\U0001f680\u8d85\u8d8aMuse\uff01OpenAI dots\u6df1\u5ea6\u5b9e\u6d4b\uff1aGPT-6 Astra\u9a71\u52a8\u4e91\u7aef\u7535\u8111",
+        ]:
+            self.assertTrue(self.dots(title), title)
+            self.assertTrue(yt_video_matches("OpenAI Dots", title, "", ""), title)
+
+    def test_bare_dots_needs_the_maker_in_the_title_or_beside_the_word_in_the_description(self):
+        self.assertTrue(self.dots("Introducing dots, always-on agents built to handle everything.",
+                                  "Dots are frontier intelligence that have your back. Meet your dot, a proactive assistant in ChatGPT."))
+        self.assertTrue(self.dots("ROBO-DOTS", 'OpenAI launched "dots" today, agents that are "an extension of you".'))
+        self.assertFalse(self.dots("Polka dots nail art tutorial", "A tutorial. I also use ChatGPT for captions. " + "More words. " * 20))
+        self.assertFalse(self.dots("Getting started with dots"))
+
+    def test_connect_the_dots_is_not_the_agent(self):
+        self.assertFalse(self.dots("How ChatGPT can connect the dots in your research"))
+        self.assertFalse(self.dots("OpenAI will connect all the dots for you", ""))
+        self.assertTrue(self.dots("OpenAI Dots can connect the dots between your apps"))
+
+    def test_claude_duet_uses_the_plain_phrase(self):
+        self.assertTrue(yt_video_matches("Claude Duet", "Claude Duet Explained in 5 Minutes", "", ""))
+        self.assertFalse(yt_video_matches("Claude Duet", "Flower Duet from Lakm\u00e9 | Claude Debussy", "", ""))
+        self.assertFalse(yt_video_matches("Claude Duet", "A duet with my AI assistant", "", ""))
+
+
+class AgentNames(unittest.TestCase):
+    def test_no_agent_is_counted_by_a_bare_everyday_word(self):
+        names = {name for agent in AGENTS.values() for name in agent[3] + agent[4]}
+        for bare in ("Dots", "Dot", "Duet", "Muse", "Grok", "Work", "Build", "Bot"):
+            self.assertNotIn(bare, names)
+
+    def test_every_agent_name_is_also_a_name_of_its_lab_on_youtube(self):
+        for key, (name, lab, _tier, _hn, youtube, _npm) in AGENTS.items():
+            for term in youtube:
+                self.assertIn(term, ALIASES[lab]["yt"], f"{key}: {term}")
+
+    def test_daily_youtube_searches_stay_under_the_cap(self):
+        self.assertLessEqual(2 * len(yt_names()), YT_MAX_SEARCHES)
+
+    def test_page_lists_both_name_lists_when_they_differ(self):
+        self.assertEqual(agent_names(AGENTS["ag_duet"]), "Claude Duet")
+        self.assertEqual(agent_names(AGENTS["ag_grok_bot"]), "Grok Bot (Grok Bot, GrokBot)")
+        dots = agent_names(AGENTS["ag_dots"])
+        self.assertIn("Hacker News: OpenAI Dots, ChatGPT Dots, OpenAI Dot, ChatGPT Dot", dots)
+        self.assertIn("YouTube: OpenAI Dots, ChatGPT Dots", dots)
+
+
+class YoutubeComparison(unittest.TestCase):
+    def state(self):
+        return {"ready": True, "end": "2026-12-04", "results": {
+            f"{name}|{length}": [["v1", 100, "Claude Duet today", "ch"]] for name in ("A", "B") for length in ("medium", "long")}}
+
+    def test_a_reading_made_with_other_names_is_not_a_comparison(self):
+        today = date(2026, 12, 5)
+        hist = {"lab:x": {"2026-11-28": [3, 300, "A"]}}
+        row = yt_row(self.state(), hist, "lab:x", ["A", "B"], today)
+        self.assertEqual(row["views"], [100, None])
+        self.assertEqual(hist["lab:x"]["2026-12-05"][2], "A|B")
+
+    def test_the_same_names_compare(self):
+        today = date(2026, 12, 5)
+        hist = {"lab:x": {"2026-11-28": [3, 300, "A|B"]}}
+        self.assertEqual(yt_row(self.state(), hist, "lab:x", ["A", "B"], today)["views"], [100, 300])
+
+    def test_old_readings_without_names_still_compare_except_for_the_openai_list(self):
+        today = date(2026, 12, 5)
+        hist = {"lab:x": {"2026-11-28": [3, 300]}, "lab:openai": {"2026-11-28": [3, 300]}}
+        self.assertEqual(yt_row(self.state(), hist, "lab:x", ["A", "B"], today)["views"], [100, 300])
+        self.assertEqual(yt_row(self.state(), hist, "lab:openai", ["A", "B"], today)["views"], [100, None])
 
 
 if __name__ == "__main__":

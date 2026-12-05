@@ -55,6 +55,11 @@ AGENTS = {
     "ag_chatgpt_work": ("ChatGPT Work", "openai", "general", ["ChatGPT Work"], ["ChatGPT Work"], []),
     "ag_grok_bot": ("Grok Bot", "xai", "general", ["Grok Bot", "GrokBot"], ["Grok Bot", "GrokBot"], []),
     "ag_muse": ("Meta Muse agent", "meta", "general", ["Meta Muse"], ["Meta Muse"], []),
+    # Dots lives inside ChatGPT and has no app of its own. "Dots" and "Duet" alone are everyday words (checked 5 Dec 2026 on
+    # Hacker News: Dots 37% about AI in 46 posts; Duet only 4 posts), so only the long forms count.
+    "ag_dots": ("OpenAI Dots", "openai", "general", ["OpenAI Dots", "ChatGPT Dots", "OpenAI Dot", "ChatGPT Dot"],
+                ["OpenAI Dots", "ChatGPT Dots"], []),
+    "ag_duet": ("Claude Duet", "anthropic", "general", ["Claude Duet"], ["Claude Duet"], []),
 }
 AGENT_PR_LAB = {"ag_claude_code": "anthropic", "ag_codex": "openai"}  # lab series whose branch prefix is this agent's own
 # Default branch prefixes of cloud coding agents: (lab, prefix, metric). Meta has no verified prefix.
@@ -132,7 +137,7 @@ ALIASES = {
                   "wiki": ["Anthropic", "Claude_(AI)", "Claude_(language_model)", "Claude_Code", "Claude_Fable", "Claude_Mythos", "Claude_Cowork"]},
     "openai": {"news": '(OpenAI OR ChatGPT OR "OpenAI Codex" OR "Codex CLI" OR "GPT-5" OR "GPT-6" OR "gpt-oss" OR "ChatGPT Work")',
                "hn": ["OpenAI", "ChatGPT", "Codex", "GPT-5", "GPT-6", "gpt-oss", "Astra", "Sol", "Luna", "Terra"],
-               "yt": ["OpenAI", "ChatGPT", "Codex", "GPT-5", "GPT-6", "ChatGPT Work", "gpt-oss"],
+               "yt": ["OpenAI", "ChatGPT", "Codex", "GPT-5", "GPT-6", "ChatGPT Work", "OpenAI Dots", "ChatGPT Dots", "gpt-oss"],
                "wiki": ["OpenAI", "ChatGPT", "OpenAI_Codex", "GPT-5", "GPT-6", "GPT-6_Astra"]},
     "xai": {"news": '(Grok OR GrokBot OR SpaceXAI OR "SpaceX AI" OR "Grok Bot" OR "Grok Build" OR "Grok Imagine" OR Grokipedia)',
             "hn": ["SpaceXAI", "SpaceX AI", "xAI", "GrokBot", "Grok AI", "Grok chatbot", "Grokipedia", "Grok Bot", "Grok Build", "Grok Imagine", "Grok 4", "Grok 5"],
@@ -613,6 +618,12 @@ def iso(d):
 YT_MAX_SEARCHES = 85  # per run. YouTube allows about 100 searches a day, and the title and view lookups need some quota too
 
 
+def yt_names():
+    """Every YouTube name searched each day. Two searches each (4 to 20 minutes, and over 20 minutes)."""
+    return sorted({n for al in ALIASES.values() for n in al["yt"]} | {n for pv in PRODUCTS.values() if pv[3] for n in pv[3]}
+                  | {n for ag in AGENTS.values() for n in ag[4]})
+
+
 def yt_phrase_in(phrase, text):
     """Whole phrase, so "ChatGPT Work" does not match "ChatGPT Works" and "codex" does not match inside an email."""
     return re.search(r"(?<![a-z0-9])" + re.escape(phrase.lower()) + r"(?![a-z0-9])", (text or "").lower()) is not None
@@ -676,6 +687,22 @@ def yt_chatgpt_work_about_agent(title):
     return True
 
 
+YT_DOTS_IDIOM = re.compile(r"\b(?:connect|connects|connected|connecting|join|joins|joined|joining)\s+(?:all\s+)?(?:of\s+)?(?:the\s+|these\s+|those\s+)?dots\b", re.I)
+
+
+def yt_dots_about_agent(title, description):
+    """True for OpenAI's Dots. Bare "dots" is an everyday word, so the title needs dot or dots, and OpenAI or ChatGPT must be in
+    the title or right next to the word in the description. "Connect the dots" is not the agent. Tokens, not word boundaries,
+    so "OpenAI's Dots" and "OpenAI dots深度实测" work."""
+    title, description = YT_DOTS_IDIOM.sub(" ", title or ""), YT_DOTS_IDIOM.sub(" ", description or "")
+    words = set(yt_tokens(title))
+    if not words & {"dot", "dots"}:
+        return False
+    if words & {"openai", "chatgpt"}:
+        return True
+    return any(yt_term_near(word, description, ("openai", "chatgpt"), YT_CODEX_WINDOW) for word in ("dots", "dot"))
+
+
 def yt_grok_build_about_agent(title, description):
     """True when "Grok Build" is the product, not only "let Grok build this"."""
     words = yt_tokens(title + "\n" + (description or ""))
@@ -700,6 +727,8 @@ def yt_video_matches(name, title, description="", channel=""):
         return yt_codex_about_agent(title, description, channel)
     if name == "ChatGPT Work":
         return yt_chatgpt_work_about_agent(title or "")
+    if name in ("OpenAI Dots", "ChatGPT Dots"):
+        return yt_dots_about_agent(title or "", description or "")
     if name == "Grok Build":
         if name.lower() not in (title or "").lower().replace("grokking", ""):
             return False
@@ -753,6 +782,9 @@ def yt_collect(con, key, end, names):
     return state
 
 
+YT_LISTS_CHANGED = {"lab:openai"}  # rows whose name list grew (Dots, Dec 2026) before readings recorded their list
+
+
 def yt_row(st, hist, rowkey, names, today):
     if not st.get("ready"):
         return None
@@ -764,10 +796,14 @@ def yt_row(st, hist, rowkey, names, today):
                 seen[video] = (views, title, channel)
     cur = sorted(seen.values(), reverse=True)
     h = hist.setdefault(rowkey, {})
-    h[today.isoformat()] = [len(cur), sum(r[0] for r in cur)]
+    signature = "|".join(sorted(names))
+    h[today.isoformat()] = [len(cur), sum(r[0] for r in cur), signature]
     for d in [d for d in h if (today - datetime.fromisoformat(d).date()).days > 40]:
         del h[d]
     prior = h.get((today - timedelta(days=7)).isoformat())
+    # Compare only readings made with the same names. A reading saved without its names is from the old list.
+    if prior and (prior[2] != signature if len(prior) > 2 else rowkey in YT_LISTS_CHANGED):
+        prior = None
     top = {"views": cur[0][0], "title": cur[0][1], "channel": cur[0][2]} if cur else None
     return {"videos": [len(cur), prior[0] if prior else None], "views": [sum(r[0] for r in cur), prior[1] if prior else None],
             "top": top, "asof": end.isoformat()}
@@ -869,9 +905,7 @@ def collect_attention(con):
     yt_state, yt_hist = {}, kv_get(con, "yt_weekly_hist", {}) or {}
     if key and "yt" in parts:
         # Reuse each weekly search across all lab, product, and agent rows.
-        names = sorted({n for al in ALIASES.values() for n in al["yt"]} | {n for pv in PRODUCTS.values() if pv[3] for n in pv[3]}
-                       | {n for ag in AGENTS.values() for n in ag[4]})
-        yt_state = yt_collect(con, key, end, names)
+        yt_state = yt_collect(con, key, end, yt_names())
         if yt_state.get("ready"):
             out["yt_window"] = f"{end - timedelta(days=6)} to {end}"
 
@@ -981,6 +1015,14 @@ def last_date(series):
     return max(series) if series else None
 
 
+def agent_names(agent):
+    """One agent as the page lists it. The Hacker News and YouTube lists are shown apart when they differ."""
+    name, hn, yt = agent[0], agent[3], agent[4]
+    if hn != yt:
+        return f"{name} (Hacker News: {', '.join(hn)}; YouTube: {', '.join(yt)})"
+    return name if hn == [name] else f"{name} ({', '.join(hn)})"
+
+
 def name_lists(attention):
     """List the names each panel counts."""
     def join(f):
@@ -994,7 +1036,7 @@ def name_lists(attention):
         news.append(f"{COMPANIES[lab]}: " + ", ".join(names))
     return {"yt": join(lambda al: al["yt"]), "hn": join(lambda al: al["hn"]), "news": " | ".join(news),
             "wiki": join(lambda al: [w.replace("_", " ") for w in al["wiki"]]),
-            "agents": " | ".join(a[0] if a[3] == [a[0]] else f"{a[0]} ({', '.join(a[3])})" for a in AGENTS.values()),
+            "agents": " | ".join(agent_names(a) for a in AGENTS.values()),
             "reddit": " | ".join(", ".join("r/" + r for r in REDDIT[lab]) for lab in ALIASES)}
 
 
