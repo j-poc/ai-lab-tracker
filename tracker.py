@@ -64,13 +64,17 @@ AGENTS = {
 }
 AGENT_PR_LAB = {"ag_claude_code": "anthropic", "ag_codex": "openai"}  # lab series whose branch prefix is this agent's own
 # Default branch prefixes of cloud coding agents: (lab, prefix, metric). Meta has no verified prefix.
-# Cursor (owned by SpaceXAI since Aug 2026) is a separate series, so the xAI line stays visible but labeled.
+# Cursor (owned by SpaceXAI since Aug 2026, renamed Grok Build on 30 Nov 2026) is a separate series, so the xAI line
+# stays visible but labeled. Its new cloud-agent branches still start with cursor/ (docs.grok.com cloud agent API, read 5 Dec 2026).
 PR_SERIES = [("anthropic", "claude/", "agent_prs"), ("openai", "codex/", "agent_prs"), ("xai", "cursor/", "agent_prs_cursor")]
 
 # GitHub stars (all time), saved daily so the weekly gain shows after a week. One repository per row, chosen by hand.
 # Anthropic has no tracked open-model repository. There is no verified Muse Code CLI repository.
 STAR_REPOS_OPEN = {"openai": "openai/gpt-oss", "xai": "xai-org/grok-1", "meta": "meta-llama/llama"}  # Grok-1 is the only xAI open-weights repo and is old
 STAR_REPOS_AGENT = {"ag_claude_code": "anthropics/claude-code", "ag_codex": "openai/codex", "ag_grok_build": "xai-org/grok-build"}
+# A later week is not comparable with an earlier one when the agent's name took on another product in between.
+RENAMED_AGENTS = {"ag_grok_build": date(2026, 11, 30)}  # Cursor took the name "Grok Build"
+RENAMED_LABS = {"xai": date(2026, 11, 30)}  # the lab's Hacker News and YouTube names include "Grok Build"
 
 # Use first-party extensions. Homebrew casks must install the vendor's release.
 CHANNEL_VSCODE = {"ag_claude_code": "anthropic.claude-code", "ag_codex": "openai.chatgpt"}
@@ -125,10 +129,15 @@ PRODUCTS = {  # key -> (name, lab, Hacker News phrase, YouTube query, words the 
 # Every name a lab is known by. Same rule for all four labs: company name, flagship products, model families and
 # coding agents. No people, and no generic word that means something else too. News uses a GDELT OR query; Hacker News
 # and YouTube count each name and remove duplicates; Wikipedia sums the listed articles.
-# Cursor (owned by SpaceXAI since Aug 2026) is NOT counted in xAI.
+# Cursor's own name and its cursor/ pull requests are not in the xAI totals. Since 30 Nov 2026 Cursor is called Grok Build
+# (grok.com/news/cursor-is-now-grok-build), so mentions of "Grok Build" include it.
 # Hacker News name rule, the same for every lab (tested 2026-11-19 on the last 7 days of Hacker News):
 # a name of two or more words counts. A single common word counts only if, in a sample of at least 30 posts, at least 85% had AI words
 # next to it. Passed: Fable 89%, Mythos 85%, Codex 89%, Astra 90%, Sol 94%, Luna 95%, Terra 96%. Failed: Muse 71%, Llama 67%, Grok 70%.
+# Those shares are for Hacker News. A word's use differs by source, so each source has its own sample (5 Dec 2026,
+# research/word-rule-2026-12-05.md). YouTube titles: Grok at least 88 of 91 about AI (passes, so it is counted there),
+# Muse 44 of 54 and Llama 6 of 40 (both fail, so neither is counted there). News (GDELT,
+# English articles): Grok 28 of 28 (counted as a judgment call: 25 different stories, below the 30 minimum), Muse 21 of 51 and Llama 8 articles only (not counted).
 # The failed names are left out of the main count for every lab and shown as a separate "with bare names" upper bound (HN_BARE).
 HN_BARE = {"xai": ["Grok"], "meta": ["Llama", "Muse"]}
 ALIASES = {
@@ -1119,6 +1128,21 @@ def name_lists(attention):
             "reddit": " | ".join(", ".join("r/" + r for r in REDDIT[lab]) for lab in ALIASES)}
 
 
+def break_at_rename(row, renamed, as_of):
+    """Drop the previous week of an agent or lab when one of its names took on another product between the two weeks."""
+    def crosses(end):
+        return bool(end) and date.fromisoformat(end) - timedelta(days=13) < renamed <= date.fromisoformat(end)
+
+    out = dict(row)
+    for field in ("hn", "hn_bare"):
+        if out.get(field) and crosses((out.get("stale") or {}).get(field) or as_of):
+            out[field] = [out[field][0], None]
+    yt = out.get("yt")
+    if yt and crosses(yt.get("asof")):
+        out["yt"] = {**yt, "videos": [yt["videos"][0], None], "views": [yt["views"][0], None]}
+    return out
+
+
 def build(con):
     data = load(con)
     labs = list(COMPANIES)
@@ -1161,11 +1185,13 @@ def build(con):
         if not dates:
             continue
         now = dates[-1]
-        old = [d for d in dates if (datetime.fromisoformat(now) - datetime.fromisoformat(d)).days >= 6]
+        age = {d: (datetime.fromisoformat(now) - datetime.fromisoformat(d)).days for d in dates}
+        old = [d for d in dates if age[d] >= 6]
         gained = None
         if old:
-            days = max(1, (datetime.fromisoformat(now) - datetime.fromisoformat(old[-1])).days)
-            gained = round((rs[now][key] - rs[old[-1]][key]) * 7 / days)
+            # The reading closest to a week old. Six days is used only when there is no better one.
+            then = min(old, key=lambda d: (abs(age[d] - 7), -age[d]))
+            gained = round((rs[now][key] - rs[then][key]) * 7 / age[then])
 
         def g(metric):
             return data.get(metric, {}).get(now, {}).get(key) or None
@@ -1213,9 +1239,12 @@ def build(con):
             pp = (datetime.fromisoformat(pn).date() - timedelta(days=7)).isoformat()
             r["prs"] = [pr[pn].get(pl), pr.get(pp, {}).get(pl)]
             r["prs_asof"] = pn
-        agents[k] = r
+        agents[k] = break_at_rename(r, RENAMED_AGENTS[k], att.get("as_of")) if k in RENAMED_AGENTS else r
 
     manual = json.loads(MANUAL.read_text()) if MANUAL.exists() else {}
+    if att.get("labs"):  # for the page only: the saved readings keep both weeks
+        attention = {**att, "labs": {lab: break_at_rename(row, RENAMED_LABS[lab], att.get("as_of")) if lab in RENAMED_LABS else row
+                                     for lab, row in att["labs"].items()}}
     return {
         "updated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "companies": COMPANIES, "colors": COLORS, "products": {k: {"name": v[0], "lab": v[1]} for k, v in PRODUCTS.items()},
