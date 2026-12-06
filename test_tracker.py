@@ -301,7 +301,74 @@ class DownloadWeeks(unittest.TestCase):
         self.assertEqual(self.npm(date(2026, 11, 10)), {})
 
 
+class GrokBuildRename(unittest.TestCase):
+    """Cursor took the name "Grok Build" on 30 Nov 2026. A week before it and a week after it are not comparable."""
+
+    def row(self, end):
+        return {"hn": [11, 0], "yt": {"videos": [50, 4], "views": [171624, 1600], "asof": end}}
+
+    def broken(self, end):
+        return tracker.break_at_rename(self.row(end), tracker.RENAMED_AGENTS["ag_grok_build"], end)
+
+    def test_previous_week_is_dropped_while_the_two_weeks_cross_the_rename(self):
+        for end in ("2026-11-30", "2026-12-04", "2026-12-12"):
+            out = self.broken(end)
+            self.assertEqual(out["hn"], [11, None], end)
+            self.assertEqual((out["yt"]["videos"], out["yt"]["views"]), ([50, None], [171624, None]), end)
+
+    def test_weeks_on_one_side_of_the_rename_stay_comparable(self):
+        for end in ("2026-11-29", "2026-12-13"):
+            self.assertEqual(self.broken(end), self.row(end), end)
+
+    def test_saved_reading_is_not_changed_and_a_stale_one_uses_its_own_date(self):
+        row = self.row("2026-12-04")
+        tracker.break_at_rename(row, tracker.RENAMED_AGENTS["ag_grok_build"], "2026-12-04")
+        self.assertEqual(row, self.row("2026-12-04"))
+        old = {"hn": [3, 2], "stale": {"hn": "2026-11-29"}}
+        self.assertEqual(tracker.break_at_rename(old, date(2026, 11, 30), "2026-12-04")["hn"], [3, 2])
+
+
+class LabRenameInThePage(unittest.TestCase):
+    def test_xai_previous_week_is_hidden_on_the_page_and_kept_in_the_saved_reading(self):
+        con = sqlite3.connect(":memory:")
+        con.execute("create table metrics(date text, company text, metric text, value real, primary key(date, company, metric))")
+        con.execute("create table kv(key text primary key, value text)")
+        row = {"hn": [68, 42], "hn_bare": [198, 127], "yt": {"videos": [296, 237], "views": [3968460, 3899537], "asof": "2026-12-04"},
+               "news": [0.03, 0.05], "wiki": [23947, 21507]}
+        saved = {"as_of": "2026-12-04", "labs": {"xai": row, "meta": row}}
+        tracker.kv_put(con, "attention", saved)
+        labs = tracker.build(con)["attention"]["labs"]
+        self.assertEqual((labs["xai"]["hn"], labs["xai"]["hn_bare"], labs["xai"]["yt"]["views"]), ([68, None], [198, None], [3968460, None]))
+        self.assertEqual((labs["xai"]["news"], labs["xai"]["wiki"]), ([0.03, 0.05], [23947, 21507]))
+        self.assertEqual(labs["meta"], row)
+        self.assertEqual(tracker.kv_get(con, "attention"), saved)
+
+
+class AppRatingsAdded(unittest.TestCase):
+    def gained(self, readings):
+        con = sqlite3.connect(":memory:")
+        con.execute("create table metrics(date text, company text, metric text, value real, primary key(date, company, metric))")
+        con.execute("create table kv(key text primary key, value text)")
+        for day, value in readings.items():
+            tracker.put(con, day, "chatgpt", "app_ratings", value)
+        return tracker.build(con)["apps"][0]["gained_7d"]
+
+    def test_the_seven_day_old_reading_is_used_when_there_is_one(self):
+        self.assertEqual(self.gained({"2026-11-25": 1000, "2026-11-26": 1600, "2026-12-02": 2300}), 1300)
+
+    def test_a_six_day_old_reading_is_scaled_when_seven_days_are_missing(self):
+        self.assertEqual(self.gained({"2026-11-26": 1000, "2026-12-02": 1600}), 700)
+
+    def test_nothing_is_reported_before_six_days(self):
+        self.assertIsNone(self.gained({"2026-11-28": 1000, "2026-12-02": 1600}))
+
+
 class AgentNames(unittest.TestCase):
+    def test_no_product_is_counted_by_a_bare_word_that_failed_the_85_percent_rule(self):
+        names = {name for product in tracker.PRODUCTS.values() for name in product[2] + product[3]}
+        for bare in ("Grok", "Llama", "Muse"):
+            self.assertNotIn(bare, names)
+
     def test_no_agent_is_counted_by_a_bare_everyday_word(self):
         names = {name for agent in AGENTS.values() for name in agent[3] + agent[4]}
         for bare in ("Dots", "Dot", "Duet", "Muse", "Grok", "Work", "Build", "Bot"):
